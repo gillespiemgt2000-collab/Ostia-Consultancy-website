@@ -1,10 +1,10 @@
 # My Blog
 
-Articles are Markdown files in `posts/`. Every push to `main` rebuilds and publishes the site on Cloudflare.
+Website pages are Markdown files in `pages/`. News items go in `news/` and longer articles go in `articles/`. Every push to `main` rebuilds and publishes the site on Cloudflare.
 
 ## Write an article
 
-Create `posts/my-article.md`:
+Create `articles/my-article.md` (or `news/my-update.md` for a news item):
 
     ---
     title: My article title
@@ -14,7 +14,7 @@ Create `posts/my-article.md`:
 
     Your article text in Markdown...
 
-The filename becomes the URL: `posts/my-article.md` -> `/posts/my-article/`.
+The filename becomes the URL: `articles/my-article.md` -> `/articles/my-article/`.
 Add `draft: true` to the header to hide an article.
 
 Images: put files in `static/` (e.g. `static/images/photo.jpg`) and use `![alt](/images/photo.jpg)`.
@@ -36,3 +36,9 @@ then open `dist/index.html`.
 - Build command: `npm run build`
 - Build output directory: `dist`
 - Production branch: `main`
+
+## Pages
+
+`pages/index.md` is the home page. `pages/about.md` becomes `/about/`, and so on.
+To add a page, create `pages/name.md` and add it to the `NAV` list at the top of `build.js`.
+Text like `[EDIT: ...]` is a placeholder to replace with your own wording.

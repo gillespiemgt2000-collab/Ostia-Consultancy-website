@@ -6,6 +6,10 @@
 body { margin:0; background:var(--bg); color:var(--fg); font:18px/1.7 Georgia, "Times New Roman", serif; }
 main, .site-header, .site-footer { max-width:700px; margin:0 auto; padding:0 20px; }
 .site-header { padding-top:24px; padding-bottom:16px; border-bottom:1px solid var(--border); }
+.site-header { display:flex; flex-wrap:wrap; align-items:center; justify-content:space-between; gap:8px 24px; }
+.site-header nav { display:flex; flex-wrap:wrap; gap:4px 18px; font:.95rem system-ui, sans-serif; }
+.site-header nav a { color:var(--muted); text-decoration:none; }
+.site-header nav a:hover, .site-header nav a.active { color:var(--fg); }
 .brand { font:700 1.1rem system-ui, sans-serif; color:var(--fg); text-decoration:none; }
 main { padding-top:32px; padding-bottom:48px; }
 h1,h2,h3 { font-family:system-ui, sans-serif; line-height:1.25; }
