@@ -1,40 +1,66 @@
-// Small static website builder (no dependencies)
-//   pages/*.md  -> website pages   (pages/index.md is the home page)
-//   news/*.md   -> News items     (listed at /news/)
-//   articles/*.md -> Articles      (listed at /articles/)
+// Ostia website builder (no dependencies).
+//
+//   public/      your website pages and assets, copied to the live site as they are
+//   news/*.md    News items      -> /news/<name>.html   (listed on /news.html)
+//   articles/*.md Articles       -> /articles/<name>.html (listed on /articles.html)
+//   template.html  the shared page layout (header, footer, scripts)
+//
+// Run `node build.js` to build into dist/. Cloudflare does this on every push.
+
 const fs = require('fs');
 const path = require('path');
 
-// ---- EDIT THESE ----
-const SITE = {
-  name: 'Ostia Consultancy',
-  description: 'Practical consulting for growing businesses.',
-  email: 'hello@ostiaconsultancy.com',
-};
+const ROOT = __dirname;
+const PUBLIC = path.join(ROOT, 'public');
+const DIST = path.join(ROOT, 'dist');
+
+// ---- EDIT THESE ----------------------------------------------------------
+const SITE_NAME = 'Ostia Consultancy';
+const LINKEDIN = 'https://www.linkedin.com/company/147077246/';
+
+// The menu. Edit it here and it updates on every page (header and footer).
 const NAV = [
   ['Home', '/'],
-  ['About', '/about/'],
-  ['Services', '/services/'],
-  ['News', '/news/'],
-  ['Articles', '/articles/'],
-  ['Contact', '/contact/'],
+  ['Offerings', '/offerings.html'],
+  ['Our story', '/our-story.html'],
+  ['News', '/news.html'],
+  ['Articles', '/articles.html'],
+  ['Contact us', '/contact.html'],
 ];
-// Each section is a folder of Markdown files with its own list page
+
 const SECTIONS = [
-  { dir: 'news', title: 'News' },
-  { dir: 'articles', title: 'Articles' },
+  {
+    dir: 'news', label: 'News', page: 'news.html', title: 'News',
+    intro: 'Updates and announcements from Ostia.',
+    empty: 'Our first news is on the way. Follow us on LinkedIn to see it first.',
+    all: 'All news',
+  },
+  {
+    dir: 'articles', label: 'Article', page: 'articles.html', title: 'Articles',
+    intro: 'Insight and analysis on doing business in African markets.',
+    empty: 'Our first articles are on the way. Follow us on LinkedIn to see them first.',
+    all: 'All articles',
+  },
 ];
-// --------------------
 
-const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const HOME_LATEST_HEADING = 'Latest from Ostia';
+const HOME_LATEST_COUNT = 3;
+// --------------------------------------------------------------------------
 
+const esc = s => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+const attr = s => esc(s).replace(/"/g, '&quot;');
+const cssUrl = s => String(s).replace(/'/g, '%27').replace(/"/g, '%22');
+
+// ---------- Markdown -> HTML ----------
 function inline(s) {
-  s = esc(s);
-  s = s.replace(/`([^`]+)`/g, '<code>$1</code>');
-  s = s.replace(/!\[([^\]]*)\]\(([^)]+)\)/g, '<img src="$2" alt="$1">');
-  s = s.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2">$1</a>');
+  const codes = [];
+  s = esc(s).replace(/`([^`]+)`/g, (m, c) => { codes.push(c); return `\u0000${codes.length - 1}\u0000`; });
+  s = s.replace(/!\[([^\]]*)\]\(([^)\s]+)\)/g, '<img src="$2" alt="$1">');
+  s = s.replace(/\[([^\]]+)\]\(([^)\s]+)\)/g, (m, t, u) =>
+    /^https?:/.test(u) ? `<a href="${u}" target="_blank" rel="noopener">${t}</a>` : `<a href="${u}">${t}</a>`);
   s = s.replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>');
   s = s.replace(/\*([^*]+)\*/g, '<em>$1</em>');
+  s = s.replace(/\u0000(\d+)\u0000/g, (m, i) => `<code>${codes[i]}</code>`);
   return s;
 }
 
@@ -42,7 +68,7 @@ function md(src) {
   const lines = src.replace(/\r/g, '').split('\n');
   const out = [];
   let i = 0;
-  const BLOCK = /^(#{1,6}\s|[-*]\s|\d+\.\s|>\s?|```)/;
+  const BLOCK = /^(#{1,6}\s|[-*]\s|\d+\.\s|>\s?|```|<)/;
   while (i < lines.length) {
     const l = lines[i];
     let m;
@@ -69,6 +95,10 @@ function md(src) {
       const q = [];
       while (i < lines.length && /^>\s?/.test(lines[i])) q.push(lines[i++].replace(/^>\s?/, ''));
       out.push('<blockquote>' + inline(q.join(' ')) + '</blockquote>');
+    } else if (l.startsWith('<')) {            // raw HTML block (e.g. a video embed)
+      const raw = [];
+      while (i < lines.length && lines[i].trim()) raw.push(lines[i++]);
+      out.push(raw.join('\n'));
     } else if (!l.trim()) {
       i++;
     } else {
@@ -81,7 +111,8 @@ function md(src) {
   return out.join('\n');
 }
 
-function parseFile(file) {
+// ---------- Reading content ----------
+function parseFile(file, sec) {
   const raw = fs.readFileSync(file, 'utf8').replace(/\r/g, '');
   const meta = {};
   let body = raw;
@@ -95,121 +126,169 @@ function parseFile(file) {
   }
   const slug = path.basename(file, '.md');
   return {
-    slug,
+    sec, slug,
+    url: `/${sec.dir}/${slug}.html`,
     title: meta.title || slug,
     date: meta.date || '',
     description: meta.description || '',
+    image: meta.image || '',
     draft: meta.draft === 'true',
-    html: md(body.replace(/\{\{email\}\}/g, SITE.email)),
+    html: md(body),
   };
 }
 
 const fmtDate = d => {
   const t = new Date(d);
-  return isNaN(t) ? '' : t.toLocaleDateString('en-US', { year: 'numeric', month: 'long', day: 'numeric', timeZone: 'UTC' });
+  return isNaN(t) ? '' : t.toLocaleDateString('en-GB', { day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC' });
 };
 
-const layout = ({ title, description, content, active = '' }) => `<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>${esc(title)}</title>
-<meta name="description" content="${esc(description || SITE.description)}">
-<link rel="stylesheet" href="/style.css">
-</head>
-<body>
-<header class="site-header">
-  <a href="/" class="brand">${esc(SITE.name)}</a>
-  <nav>${NAV.map(([label, href]) => `<a href="${href}"${href === active ? ' class="active"' : ''}>${esc(label)}</a>`).join('')}</nav>
-</header>
-<main>
-${content}
-</main>
-<footer class="site-footer">&copy; ${new Date().getFullYear()} ${esc(SITE.name)} &middot; <a href="mailto:${esc(SITE.email)}">${esc(SITE.email)}</a></footer>
-</body>
-</html>
+// ---------- Shared pieces ----------
+const navLinks = (current, indent) =>
+  NAV.map(([label, href]) =>
+    `${indent}<a href="${href}"${href === current ? ' aria-current="page"' : ''}>${esc(label)}</a>`).join('\n');
+
+const headerNav = current => `<nav class="nav" id="main-nav" aria-label="Main">\n${navLinks(current, '        ')}\n      </nav>`;
+const footerNav = () => `<nav aria-label="Footer">\n${navLinks(null, '          ')}\n        </nav>`;
+
+function applyNav(html, current) {
+  return html
+    .replace(/<nav class="nav" id="main-nav" aria-label="Main">[\s\S]*?<\/nav>/, () => headerNav(current))
+    .replace(/<nav aria-label="Footer">[\s\S]*?<\/nav>/, () => footerNav());
+}
+
+const template = fs.readFileSync(path.join(ROOT, 'template.html'), 'utf8');
+function renderPage({ title, description, main, current }) {
+  let html = template
+    .split('{{TITLE}}').join(esc(title))
+    .split('{{DESCRIPTION}}').join(attr(description))
+    .split('{{MAIN}}').join(main);
+  return applyNav(html, current);
+}
+
+const followBlock = `    <section class="block follow">
+      <div class="wrap">
+        <h2>Follow Ostia on LinkedIn</h2>
+        <p class="intro">Get our latest updates, deals and market insight in your feed.</p>
+        <a class="btn" href="${LINKEDIN}" target="_blank" rel="noopener">Follow us on LinkedIn</a>
+      </div>
+    </section>
 `;
 
+const card = p => `          <article class="news-item">
+            ${p.image ? `<a class="photo" href="${p.url}" style="background-image:url('${cssUrl(p.image)}')" aria-label="${attr(p.title)}"></a>` : ''}
+            <time datetime="${attr(p.date)}">${esc(p.sec.label)}${p.date ? ' &middot; ' + fmtDate(p.date) : ''}</time>
+            <h3><a href="${p.url}">${esc(p.title)}</a></h3>
+            ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+            <a class="text-link" href="${p.url}">Read more</a>
+          </article>`;
+
+const byDate = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
+
+// ---------- Build ----------
+fs.rmSync(DIST, { recursive: true, force: true });
+fs.cpSync(PUBLIC, DIST, { recursive: true });
+fs.rmSync(path.join(DIST, 'assets', 'uploads', '.gitkeep'), { force: true });
+
+const generated = new Set();
 const write = (rel, html) => {
+  generated.add(rel);
   const file = path.join(DIST, rel);
   fs.mkdirSync(path.dirname(file), { recursive: true });
   fs.writeFileSync(file, html);
 };
 
-const DIST = path.join(__dirname, 'dist');
-fs.rmSync(DIST, { recursive: true, force: true });
-fs.mkdirSync(DIST, { recursive: true });
+// Read all news and articles
+const all = [];
+for (const sec of SECTIONS) {
+  const dir = path.join(ROOT, sec.dir);
+  sec.items = (fs.existsSync(dir) ? fs.readdirSync(dir) : [])
+    .filter(f => f.endsWith('.md'))
+    .map(f => parseFile(path.join(dir, f), sec))
+    .filter(p => !p.draft)
+    .sort(byDate);
+  all.push(...sec.items);
+}
 
-const readDir = d => fs.existsSync(path.join(__dirname, d))
-  ? fs.readdirSync(path.join(__dirname, d)).filter(f => f.endsWith('.md')).map(f => parseFile(path.join(__dirname, d, f)))
-  : [];
-
-const sections = SECTIONS.map(sec => ({
-  ...sec,
-  items: readDir(sec.dir).filter(p => !p.draft).sort((a, b) => (a.date < b.date ? 1 : -1)),
-}));
-const pages = readDir('pages').filter(p => !p.draft);
-
-const itemList = (sec, list) => `<ul class="post-list">\n${list.map(p => `<li>
-<a href="/${sec.dir}/${p.slug}/">${esc(p.title)}</a>
-${p.date ? `<span class="meta">${fmtDate(p.date)}</span>` : ''}
-${p.description ? `<p>${esc(p.description)}</p>` : ''}
-</li>`).join('\n')}\n</ul>`;
-
-// Section item pages and list pages
-for (const sec of sections) {
+// Item pages and section list pages
+for (const sec of SECTIONS) {
   for (const p of sec.items) {
-    write(`${sec.dir}/${p.slug}/index.html`, layout({
-      title: `${p.title} | ${SITE.name}`,
-      description: p.description,
-      active: `/${sec.dir}/`,
-      content: `<article>
-<h1>${esc(p.title)}</h1>
-${p.date ? `<p class="meta">${fmtDate(p.date)}</p>` : ''}
+    const hero = p.image ? ` style="background-image:url('${cssUrl(p.image)}')"` : '';
+    const main = `    <section class="page-hero"${hero}>
+      <div class="wrap">
+        <p class="kicker">${esc(sec.label)}${p.date ? ' &middot; ' + fmtDate(p.date) : ''}</p>
+        <h1 class="post-title">${esc(p.title)}</h1>
+        ${p.description ? `<p>${esc(p.description)}</p>` : ''}
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap prose article">
 ${p.html}
-</article>
-<p><a href="/${sec.dir}/">&larr; All ${esc(sec.title.toLowerCase())}</a></p>`,
+        <p class="article-foot"><a class="text-link" href="/${sec.page}">&larr; ${esc(sec.all)}</a></p>
+      </div>
+    </section>
+
+${followBlock}`;
+    write(`${sec.dir}/${p.slug}.html`, renderPage({
+      title: `${p.title} | ${SITE_NAME}`,
+      description: p.description || sec.intro,
+      main,
+      current: `/${sec.page}`,
     }));
   }
-  write(`${sec.dir}/index.html`, layout({
-    title: `${sec.title} | ${SITE.name}`,
-    description: sec.title,
-    active: `/${sec.dir}/`,
-    content: `<h1>${esc(sec.title)}</h1>\n${sec.items.length ? itemList(sec, sec.items) : '<p>Nothing here yet.</p>'}`,
+
+  const body = sec.items.length
+    ? `        <div class="news-list">\n${sec.items.map(card).join('\n')}\n        </div>`
+    : `        <div class="coming-soon"><p class="intro"><strong>Coming soon.</strong> ${esc(sec.empty)}</p></div>`;
+  const main = `    <section class="page-hero">
+      <div class="wrap">
+        <h1>${esc(sec.title)}</h1>
+        <p>${esc(sec.intro)}</p>
+      </div>
+    </section>
+
+    <section class="block">
+      <div class="wrap">
+${body}
+      </div>
+    </section>
+
+${followBlock}`;
+  write(sec.page, renderPage({
+    title: `${sec.title} | ${SITE_NAME}`,
+    description: sec.intro,
+    main,
+    current: `/${sec.page}`,
   }));
 }
 
-// Pages (pages/index.md = home)
-for (const p of pages) {
-  const isHome = p.slug === 'index';
-  const href = isHome ? '/' : `/${p.slug}/`;
-  let content = `<h1>${esc(p.title)}</h1>\n${p.html}`;
-  if (isHome) {
-    for (const sec of sections) {
-      if (!sec.items.length) continue;
-      content += `\n<h2>Latest ${esc(sec.title.toLowerCase())}</h2>\n${itemList(sec, sec.items.slice(0, 3))}\n<p><a href="/${sec.dir}/">All ${esc(sec.title.toLowerCase())} &rarr;</a></p>`;
-    }
+// Home page: fill the "latest" spot, if there is anything to show
+const latest = all.sort(byDate).slice(0, HOME_LATEST_COUNT);
+const latestHtml = latest.length
+  ? `    <section class="block latest">
+      <div class="wrap">
+        <h2>${esc(HOME_LATEST_HEADING)}</h2>
+        <div class="news-list">
+${latest.map(card).join('\n')}
+        </div>
+        <p class="more-link">${SECTIONS.map(s => `<a class="text-link" href="/${s.page}">${esc(s.all)}</a>`).join(' &nbsp; ')}</p>
+      </div>
+    </section>`
+  : '';
+
+// Apply the shared menu to every page copied from public/
+(function walk(dir) {
+  for (const f of fs.readdirSync(dir)) {
+    const full = path.join(dir, f);
+    if (fs.statSync(full).isDirectory()) { walk(full); continue; }
+    if (!f.endsWith('.html')) continue;
+    const rel = path.relative(DIST, full).split(path.sep).join('/');
+    if (generated.has(rel)) continue;            // pages written above already have the right menu
+    const current = rel === 'index.html' ? '/' : '/' + rel;
+    let html = applyNav(fs.readFileSync(full, 'utf8'), current);
+    html = html.replace(/[ \t]*<!-- LATEST -->/, () => latestHtml);
+    fs.writeFileSync(full, html);
   }
-  write(isHome ? 'index.html' : `${p.slug}/index.html`, layout({
-    title: isHome ? `${SITE.name} | ${SITE.description}` : `${p.title} | ${SITE.name}`,
-    description: p.description,
-    active: href,
-    content,
-  }));
-}
+})(DIST);
 
-if (!pages.some(p => p.slug === 'index')) {
-  write('index.html', layout({ title: SITE.name, description: SITE.description, active: '/', content: `<h1>${esc(SITE.name)}</h1><p>${esc(SITE.description)}</p>` }));
-}
-
-write('404.html', layout({
-  title: `Not found | ${SITE.name}`,
-  content: '<h1>Page not found</h1><p><a href="/">Back to the home page</a></p>',
-}));
-
-fs.copyFileSync(path.join(__dirname, 'style.css'), path.join(DIST, 'style.css'));
-const staticDir = path.join(__dirname, 'static');
-if (fs.existsSync(staticDir)) fs.cpSync(staticDir, DIST, { recursive: true });
-
-console.log(`Built ${pages.length} page(s) and ${sections.map(x => x.items.length + ' ' + x.dir).join(', ')} into dist/`);
+console.log(`Built site: ${SECTIONS.map(s => s.items.length + ' ' + s.dir).join(', ')}`);
