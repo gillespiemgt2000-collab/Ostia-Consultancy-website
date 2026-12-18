@@ -186,7 +186,25 @@ const byDate = (a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : 0);
 
 // ---------- Build ----------
 fs.rmSync(DIST, { recursive: true, force: true });
-fs.cpSync(PUBLIC, DIST, { recursive: true });
+if (fs.existsSync(PUBLIC)) {
+  fs.cpSync(PUBLIC, DIST, { recursive: true });
+} else {
+  // Fallback: the website files were uploaded to the top of the repository instead of into public/.
+  // Copy the pages and the assets folder from the top level so the site still builds.
+  console.warn('Note: no public/ folder found, so the website files are being taken from the top of the repository.');
+  fs.mkdirSync(DIST, { recursive: true });
+  for (const f of fs.readdirSync(ROOT)) {
+    if (f === 'template.html') continue;
+    if (/\.(html|txt|xml|ico|svg|png|jpe?g|webp|css|js)$/i.test(f) && !['build.js'].includes(f)) {
+      fs.copyFileSync(path.join(ROOT, f), path.join(DIST, f));
+    }
+  }
+  if (fs.existsSync(path.join(ROOT, 'assets'))) fs.cpSync(path.join(ROOT, 'assets'), path.join(DIST, 'assets'), { recursive: true });
+  if (!fs.existsSync(path.join(DIST, 'index.html'))) {
+    console.error('Build stopped: could not find index.html. Upload the website so the repository has a public/ folder containing index.html and the assets/ folder.');
+    process.exit(1);
+  }
+}
 fs.rmSync(path.join(DIST, 'assets', 'uploads', '.gitkeep'), { force: true });
 
 const generated = new Set();
